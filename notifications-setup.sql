@@ -32,18 +32,16 @@ create policy "notif_select" on public.notifications
   for select to authenticated
   using (receiver_id = auth.uid() or receiver_id is null or sender_id = auth.uid());
 
--- 보내기: 한 사람에게는 누구나(자기 자신 제외), 전체 알림은 선생님·관리자만
+-- 보내기: 관리자(admin)만 가능 (개인 알림·전체 알림 모두)
 drop policy if exists "notif_insert" on public.notifications;
 create policy "notif_insert" on public.notifications
   for insert to authenticated
   with check (
     sender_id = auth.uid()
-    and (
-      (receiver_id is not null and receiver_id <> auth.uid())
-      or (receiver_id is null and exists (
-        select 1 from public.profiles p
-        where p.id = auth.uid() and p.role in ('admin','teacher')
-      ))
+    and receiver_id is distinct from auth.uid()
+    and exists (
+      select 1 from public.profiles p
+      where p.id = auth.uid() and p.role = 'admin'
     )
   );
 

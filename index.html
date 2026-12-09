@@ -3868,7 +3868,8 @@ let notifTimer=null;
 let notifCache=[];
 let notifReads=new Set();
 
-function isStaffUser(){ return Boolean(profile && (profile.role==="admin" || profile.role==="teacher")); }
+// 알림 보내기는 관리자만 가능
+function isAdminUser(){ return Boolean(profile && profile.role==="admin"); }
 
 async function fetchNotifications(){
   if(!currentUser) return;
@@ -3938,6 +3939,7 @@ async function openNotifications(tab="inbox"){
   await fetchNotifications();
 
   if(tab==="send"){
+    if(!isAdminUser()){ msg("알림 보내기는 관리자만 할 수 있어요."); return; }
     const {data:people,error}=await supabase
       .from("profiles")
       .select("id,nickname,handle")
@@ -3973,7 +3975,7 @@ async function openNotifications(tab="inbox"){
 function notifTabsHTML(active){
   return `<div class="notif-tabs">
     <button class="outline btn-sm ${active==="inbox"?"active":""}" onclick="openNotifications('inbox')">받은 알림</button>
-    <button class="outline btn-sm ${active==="send"?"active":""}" onclick="openNotifications('send')">알림 보내기</button>
+    ${isAdminUser() ? `<button class="outline btn-sm ${active==="send"?"active":""}" onclick="openNotifications('send')">알림 보내기</button>` : ""}
   </div>`;
 }
 
@@ -3983,7 +3985,7 @@ function notifSendFormHTML(people){
     <div class="notif-form">
       <label class="meta">받는 사람</label>
       <select class="input" id="notifTarget">
-        ${isStaffUser() ? `<option value="__all__">📢 전체 (반 모두에게)</option>` : ""}
+        ${isAdminUser() ? `<option value="__all__">📢 전체 (반 모두에게)</option>` : ""}
         ${options}
       </select>
       <input class="input" id="notifTitle" maxlength="40" placeholder="제목 (예: 내일 준비물)">
@@ -3994,6 +3996,7 @@ function notifSendFormHTML(people){
 
 async function sendNotification(){
   if(!currentUser) return;
+  if(!isAdminUser()){ msg("알림 보내기는 관리자만 할 수 있어요."); return; }
   const target=document.getElementById("notifTarget")?.value;
   const titleRaw=document.getElementById("notifTitle")?.value.trim();
   const contentRaw=document.getElementById("notifContent")?.value.trim();
@@ -4007,7 +4010,7 @@ async function sendNotification(){
   const [content]=cleanedContent;
 
   const isAll=target==="__all__";
-  if(isAll && !isStaffUser()){ msg("전체 알림은 선생님·관리자만 보낼 수 있어요."); return; }
+  if(isAll && !isAdminUser()){ msg("전체 알림은 관리자만 보낼 수 있어요."); return; }
   if(isAll && !confirm("반 전체에게 알림을 보낼까요?")) return;
 
   const {error}=await supabase.from("notifications").insert({
