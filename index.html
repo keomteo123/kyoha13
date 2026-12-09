@@ -3909,12 +3909,21 @@ async function updateStatusMessage(){
 ========================================================= */
 
 async function showUserProfile(targetId){
-  const {data:p,error}=await supabase
+  // 연속 출석 칸(checkin_streak)이 아직 DB에 없어도 프로필은 열리도록 두 번에 나눠 조회
+  let {data:p,error}=await supabase
     .from("profiles")
     .select("nickname,handle,role,equipped_border,equipped_title,equipped_color,status_message,checkin_streak,last_checkin_date")
     .eq("id",targetId).single();
 
-  if(error || !p){ msg("프로필을 불러오지 못했습니다."); return; }
+  if(error){
+    console.warn("프로필 조회(출석 칸 포함) 실패, 기본 칸으로 다시 시도:", error.message);
+    ({data:p,error}=await supabase
+      .from("profiles")
+      .select("nickname,handle,role,equipped_border,equipped_title,equipped_color,status_message")
+      .eq("id",targetId).single());
+  }
+
+  if(error || !p){ msg("프로필을 불러오지 못했습니다. "+(error?.message||"")); return; }
 
   // 예전 프로필 댓글 기록: 보기만 가능 (새로 쓰기는 막았습니다)
   const {data:oldRows,error:oldError}=await supabase
