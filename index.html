@@ -729,6 +729,46 @@ h1 .ic,h2 .ic,h3 .ic{color:var(--main);margin-right:2px}
   .day{min-height:60px;padding:4px 2px;text-align:center}
   .event{height:5px;margin:3px 2px 0;padding:0;font-size:0}
 }
+
+/* ---------- 모바일 최적화 (화면 폭 640px 이하) ---------- */
+@media(max-width:640px){
+  /* 손가락으로 누르기 편하도록 버튼 크기 키우기 */
+  .btn-sm,button.outline,button.primary{min-height:40px}
+  .nav-btn{padding:12px 11px;font-size:13px}
+  .user-area{gap:4px}
+  .user-area .btn-sm{padding:6px 9px;font-size:13px}
+
+  /* 모달: 화면 가장자리까지 쓰고, 스크롤은 창 안에서 */
+  .modal-bg{padding:8px;align-items:flex-end}
+  .modal{max-width:none;max-height:92vh;padding:20px 16px 24px;border-radius:18px 18px 12px 12px}
+  .modal h2{font-size:18px}
+
+  /* 입력줄: 좁으면 줄바꿈 */
+  .inline-form{flex-wrap:wrap}
+  .inline-form .input{flex-basis:100%}
+  .inline-form .primary,.inline-form .outline{flex:1}
+  .comment-form{flex-wrap:wrap}
+  .comment-form textarea,.comment-form input{flex-basis:100%}
+  .comment-form .primary{flex:1}
+
+  /* 채팅 */
+  .chat-list{height:52vh;padding:6px}
+  .chat-line{max-width:88%}
+  .chat-bubble{font-size:15px;padding:7px 11px}
+
+  /* 알림 */
+  .notif-tabs{position:sticky;top:0;z-index:2;background:var(--surface);padding:6px 0}
+  .notif-tabs .btn-sm{flex:1}
+  .notif-list{max-height:60vh}
+  .notif-form textarea{min-height:96px}
+  .notif-form select,.notif-form input{font-size:16px}
+
+  /* 입력칸 글자가 작으면 iPhone이 화면을 확대하므로 16px 이상 */
+  input.input,textarea.input,select.input{font-size:16px}
+
+  /* 이모티콘 팝업이 화면 밖으로 나가지 않게 */
+  .emo-pop{width:min(286px,calc(100vw - 32px));right:-40px}
+}
 </style>
 </head>
 
@@ -843,7 +883,14 @@ const EMOTICONS=[
   ["heart","heart","#ef4565"],["star","star","#f5b800"],["fire","flame","#ff6a1f"],["sparkle","sparkle","#f0a800"],
   ["crown","crown","#e5a800"],["good","thumb","#3268e8"],["idea","bulb","#f0a800"],["ok","check-circle","#21a366"],
   ["trophy","trophy","#d9a529"],["moon","moon","#7d63ff"],["flower","flower","#ff7ea6"],["bolt","bolt","#00b4d8"],
-  ["gem","gem","#5da7ff"],["leaf","leaf","#2ea95e"],["bell","bell","#ff9b2f"]
+  ["gem","gem","#5da7ff"],["leaf","leaf","#2ea95e"],["bell","bell","#ff9b2f"],
+  // 학교생활에 쓰는 이모티콘
+  ["alert","alert","#e5484d"],["ban","ban","#e5484d"],["check","check","#21a366"],["calendar","calendar","#3268e8"],
+  ["clock","clock","#7d63ff"],["clipboard","clipboard","#3268e8"],["note","note","#555"],["pencil","pencil","#555"],
+  ["megaphone","megaphone","#ff9b2f"],["vote","vote","#7d63ff"],["link","link","#3268e8"],["mail","mail","#3268e8"],
+  ["bowl","bowl","#ff7ea6"],["broom","broom","#2ea95e"],["coin","coin","#d9a529"],["hand","hand","#f0a800"],
+  ["shield","shield","#2ea95e"],["globe","globe","#3268e8"],["puzzle","puzzle","#7d63ff"],["smile","smile","#f0a800"],
+  ["lock","lock","#555"],["unlock","unlock","#555"],["eye","eye","#3268e8"]
 ];
 const EMOTICON_MAP=Object.fromEntries(EMOTICONS.map(([code,icon,color])=>[code,{icon,color}]));
 
@@ -3670,10 +3717,25 @@ async function showUserProfile(targetId){
 
   if(error || !p){ msg("프로필을 불러오지 못했습니다."); return; }
 
-  openModal(renderProfileModal(targetId,p));
+  // 예전 프로필 댓글 기록: 보기만 가능 (새로 쓰기는 막았습니다)
+  const {data:oldRows,error:oldError}=await supabase
+    .from("profile_messages")
+    .select("*")
+    .eq("target_id",targetId)
+    .order("created_at",{ascending:false});
+
+  let oldMessages=[];
+  if(!oldError && (oldRows||[]).length){
+    const authorIds=[...new Set(oldRows.map(m=>m.author_id).filter(Boolean))];
+    const {data:authors}=await supabase.from("profiles").select("id,nickname,handle").in("id",authorIds);
+    const authorMap=Object.fromEntries((authors||[]).map(a=>[a.id,a]));
+    oldMessages=oldRows.map(m=>({...m, author: authorMap[m.author_id]||null}));
+  }
+
+  openModal(renderProfileModal(targetId,p,oldMessages));
 }
 
-function renderProfileModal(targetId,p){
+function renderProfileModal(targetId,p,messages=[]){
   const borderClass=borderClassFor(p.equipped_border);
 
   return `
@@ -3694,6 +3756,18 @@ function renderProfileModal(targetId,p){
     ${currentUser && currentUser.id!==targetId ? `
     <div class="modal-section" style="text-align:center">
       <button class="primary" onclick="openChat('${escapeHTML(targetId)}')">${ic("chat")} 채팅하기</button>
+    </div>` : ""}
+
+    ${messages.length ? `
+    <div class="modal-section">
+      <h3>${ic("note")} 예전 댓글 기록 <span class="meta">(보기 전용)</span></h3>
+      <div class="notif-list">
+        ${messages.map(m=>`
+          <div class="notif-item">
+            <div class="notif-head"><b>${escapeHTML(m.author?.nickname||"?")}</b><span class="meta">${escapeHTML(m.author?.handle||"?")} · ${escapeHTML(new Date(m.created_at).toLocaleString("ko-KR"))}</span></div>
+            <div class="notif-body">${withEmoticons(escapeHTML(m.content),true)}</div>
+          </div>`).join("")}
+      </div>
     </div>` : ""}
   `;
 }
