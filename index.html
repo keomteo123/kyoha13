@@ -636,6 +636,23 @@ h1 .ic,h2 .ic,h3 .ic{color:var(--main);margin-right:2px}
 .comment-form{display:flex;gap:8px;align-items:stretch;margin-top:12px;padding-top:16px;border-top:1px solid var(--border)}
 .comment-form textarea{flex:1;min-height:46px;height:46px;resize:vertical}
 .comment-form .primary{min-height:46px}
+.chat-list{display:flex;flex-direction:column;gap:8px;height:360px;overflow-y:auto;padding:8px 4px;border:1px solid var(--border);border-radius:12px;background:rgba(0,0,0,.02)}
+.chat-line{display:flex;flex-direction:column;max-width:78%}
+.chat-line.mine{align-self:flex-end;align-items:flex-end}
+.chat-line.theirs{align-self:flex-start;align-items:flex-start}
+.chat-bubble{padding:8px 12px;border-radius:14px;background:#fff;border:1px solid var(--border);overflow-wrap:anywhere;white-space:pre-wrap}
+.chat-line.mine .chat-bubble{background:var(--main);color:#fff;border-color:transparent}
+.chat-time{font-size:11px;margin-top:2px}
+.notif-badge{display:inline-block;min-width:18px;padding:0 5px;margin-left:2px;border-radius:9px;background:#e5484d;color:#fff;font-size:11px;line-height:18px;text-align:center}
+.notif-tabs{display:flex;gap:8px;margin:12px 0}
+.notif-tabs .active{background:var(--main);color:#fff}
+.notif-list{display:flex;flex-direction:column;gap:8px;max-height:380px;overflow-y:auto}
+.notif-item{padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:#fff}
+.notif-item.unread{border-left:4px solid var(--main)}
+.notif-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;overflow-wrap:anywhere}
+.notif-body{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.notif-form{display:flex;flex-direction:column;gap:8px}
+.notif-form textarea{min-height:110px;resize:vertical}
 
 .feed-post-embed{max-width:480px;margin-top:12px}
 .feed-post-embed img{display:block;max-width:100%;border:1px solid var(--border);border-radius:12px}
@@ -751,6 +768,7 @@ h1 .ic,h2 .ic,h3 .ic{color:var(--main);margin-right:2px}
     <div class="user-area">
       <div id="userInfo"></div>
       <button id="snsLockBtn" class="outline btn-sm" style="display:none" onclick="toggleSnsLock()"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> 게시판 잠금</button>
+      <button id="notifBtn" class="outline btn-sm" style="display:none" onclick="openNotifications()"></button>
       <button class="outline btn-sm" onclick="logout()">로그아웃</button>
     </div>
   </div>
@@ -865,7 +883,7 @@ function insertEmoticon(targetId,code,btn){
 }
 
 // 글을 쓸 수 있는 모든 칸(textarea, 상태 메시지 등)에 이모티콘 버튼을 자동으로 붙여요
-const EMO_INPUT_SELECTOR='textarea[id], input[id].input[type="text"]:not([data-no-emo]), input[id="profileMsgInput"]';
+const EMO_INPUT_SELECTOR='textarea[id], input[id].input[type="text"]:not([data-no-emo]), input[id="chatInput"]';
 function attachEmoPickers(root=document){
   root.querySelectorAll?.(EMO_INPUT_SELECTOR).forEach(el=>{
     if(el.dataset.emo==="1" || el.readOnly || el.disabled) return;
@@ -1571,6 +1589,7 @@ async function login(){
   applyEquippedStyles();
   await loadSettings();
   renderUserInfo();
+  startNotifications();
   go("home");
 
   await tryDailyCheckin();
@@ -1579,6 +1598,7 @@ async function login(){
 
 async function logout(){
   await supabase.auth.signOut();
+  stopNotifications();
   currentUser=null;
   profile=null;
   document.getElementById("loginPage").style.display="flex";
@@ -1622,6 +1642,7 @@ async function restoreLogin(){
   applyEquippedStyles();
   await loadSettings();
   renderUserInfo();
+  startNotifications();
   go("home");
 
   await tryDailyCheckin();
@@ -3638,9 +3659,7 @@ async function updateStatusMessage(){
 
 /* =========================================================
    다른 사람 프로필 보기 (게시판에서 학번을 눌렀을 때)
-   ⚠️ supabase에 "profile_messages" 테이블(id, target_id, author_id,
-   content, created_at)이 필요하며, 로그인한 사용자가 누구에게나
-   메시지를 INSERT 할 수 있도록 RLS를 설정해주세요.
+   프로필 댓글(profile_messages)은 사용하지 않습니다. 채팅은 아래 1:1 채팅을 이용해주세요.
 ========================================================= */
 
 async function showUserProfile(targetId){
@@ -3651,36 +3670,10 @@ async function showUserProfile(targetId){
 
   if(error || !p){ msg("프로필을 불러오지 못했습니다."); return; }
 
-  const {data:messageRows,error:messageError}=await supabase
-    .from("profile_messages")
-    .select("*")
-    .eq("target_id",targetId)
-    .order("created_at",{ascending:false});
-
-  if(messageError){ msg("메시지를 불러오지 못했습니다."); return; }
-
-  const authorIds=[...new Set((messageRows||[]).map(m=>m.author_id).filter(Boolean))];
-  let authorMap={};
-  if(authorIds.length){
-    const {data:profiles,error:profilesError}=await supabase
-      .from("profiles")
-      .select("id,nickname,handle")
-      .in("id",authorIds);
-
-    if(!profilesError){
-      authorMap = Object.fromEntries((profiles||[]).map(profile=>[profile.id,profile]));
-    }
-  }
-
-  const messages=(messageRows||[]).map(m=>({
-    ...m,
-    profiles: authorMap[m.author_id] || null
-  }));
-
-  openModal(renderProfileModal(targetId,p,messages));
+  openModal(renderProfileModal(targetId,p));
 }
 
-function renderProfileModal(targetId,p,messages){
+function renderProfileModal(targetId,p){
   const borderClass=borderClassFor(p.equipped_border);
 
   return `
@@ -3698,40 +3691,71 @@ function renderProfileModal(targetId,p,messages){
       </div>
     </div>
 
-    <div class="modal-section">
-      <h3>${ic("mail")} 메시지 남기기</h3>
-      <div class="inline-form" style="margin:10px 0 6px">
-        <input class="input" id="profileMsgInput" placeholder="이 친구의 프로필에 메시지를 남겨보세요...">
-        <button class="primary" onclick="addProfileMessage('${targetId}')">등록</button>
-      </div>
-      <div id="profileMsgList">
-        ${messages.length ? messages.map(m=>`
-          <div class="comment">
-            <div class="comment-head"><b>${escapeHTML(m.profiles?.nickname||"?")}</b><span class="meta">${escapeHTML(m.profiles?.handle||"?")} · ${formatMetaTimestamp(m)}</span>${canDeleteProfileMessage(m,targetId) ? `<button class="danger btn-sm profile-msg-del" onclick="deleteProfileMessage(${Number(m.id)},'${escapeHTML(targetId)}')">삭제</button>` : ""}</div>
-            <div class="comment-body">${withEmoticons(escapeHTML(m.content),true)}</div>
-          </div>
-        `).join("") : `<p class="meta">아직 남겨진 메시지가 없습니다.</p>`}
-      </div>
-    </div>
+    ${currentUser && currentUser.id!==targetId ? `
+    <div class="modal-section" style="text-align:center">
+      <button class="primary" onclick="openChat('${escapeHTML(targetId)}')">${ic("chat")} 채팅하기</button>
+    </div>` : ""}
   `;
 }
 
-// 메시지는 쓴 사람 본인만 삭제할 수 있어요 (관리자는 예외)
-function canDeleteProfileMessage(m,targetId){
-  if(!currentUser)return false;
-  return m.author_id===currentUser.id || profile?.role==="admin";
+/* =========================================================
+   1:1 채팅 (프로필에서 "채팅하기" 버튼)
+   supabase에 chat-setup.sql 을 한 번 실행해야 합니다.
+========================================================= */
+
+let chatPollTimer=null;
+let chatPartnerId=null;
+
+async function openChat(partnerId){
+  if(!currentUser)return;
+  const {data:p,error}=await supabase.from("profiles").select("nickname,handle").eq("id",partnerId).single();
+  if(error || !p){ msg("상대방 정보를 불러오지 못했습니다."); return; }
+
+  chatPartnerId=partnerId;
+  openModal(`
+    <h2>${ic("chat")} ${escapeHTML(p.nickname)} <span class="meta">(${escapeHTML(p.handle)})</span></h2>
+    <div id="chatList" class="chat-list"><p class="meta">불러오는 중...</p></div>
+    <div class="comment-form">
+      <input class="input" id="chatInput" placeholder="메시지를 입력하세요" maxlength="500" onkeydown="if(event.key==='Enter'&&!event.isComposing){event.preventDefault();sendChat();}">
+      <button class="primary" onclick="sendChat()">보내기</button>
+    </div>
+  `);
+  await loadChat();
+  clearInterval(chatPollTimer);
+  chatPollTimer=setInterval(()=>{
+    if(!document.getElementById("chatList")){ clearInterval(chatPollTimer); chatPollTimer=null; return; }
+    loadChat();
+  },4000);
 }
 
-async function deleteProfileMessage(id,targetId){
-  if(!confirm("이 메시지를 삭제할까요?"))return;
-  const {data,error}=await supabase.from("profile_messages").delete().eq("id",id).select("id");
-  if(error){ msg("삭제 실패: "+error.message); return; }
-  if(!data || !data.length){ msg("삭제 권한이 없어요. (DB 삭제 정책을 확인해주세요)"); return; }
-  showUserProfile(targetId);
+async function loadChat(){
+  if(!currentUser || !chatPartnerId)return;
+  const me=currentUser.id, other=chatPartnerId;
+  const {data,error}=await supabase
+    .from("direct_messages")
+    .select("*")
+    .or(`and(sender_id.eq.${me},receiver_id.eq.${other}),and(sender_id.eq.${other},receiver_id.eq.${me})`)
+    .order("created_at",{ascending:true})
+    .limit(300);
+
+  const list=document.getElementById("chatList");
+  if(!list)return;
+  if(error){ list.innerHTML=`<p class="meta">메시지를 불러오지 못했습니다.</p>`; return; }
+
+  const atBottom=list.scrollHeight-list.scrollTop-list.clientHeight<40;
+  list.innerHTML=(data||[]).length
+    ? data.map(m=>`
+        <div class="chat-line ${m.sender_id===me?"mine":"theirs"}">
+          <div class="chat-bubble">${withEmoticons(escapeHTML(m.content),true)}</div>
+          <div class="chat-time meta">${escapeHTML(new Date(m.created_at).toLocaleTimeString("ko-KR",{hour:"2-digit",minute:"2-digit"}))}</div>
+        </div>`).join("")
+    : `<p class="meta">아직 대화가 없습니다. 첫 메시지를 보내보세요!</p>`;
+  if(atBottom || !list.dataset.opened){ list.scrollTop=list.scrollHeight; list.dataset.opened="1"; }
 }
 
-async function addProfileMessage(targetId){
-  const input=document.getElementById("profileMsgInput");
+async function sendChat(){
+  const input=document.getElementById("chatInput");
+  if(!input || !currentUser || !chatPartnerId)return;
   const contentRaw=input.value.trim();
   if(!contentRaw)return;
 
@@ -3739,10 +3763,13 @@ async function addProfileMessage(targetId){
   if(!cleaned)return;
   const [content]=cleaned;
 
-  const {error}=await supabase.from("profile_messages").insert({target_id:targetId,author_id:currentUser.id,content});
-  if(error){ msg("메시지 등록 실패: "+error.message); return; }
-
-  showUserProfile(targetId);
+  input.value="";
+  const {error}=await supabase.from("direct_messages").insert({sender_id:currentUser.id,receiver_id:chatPartnerId,content});
+  if(error){ msg("전송 실패: "+error.message); input.value=contentRaw; return; }
+  const list=document.getElementById("chatList");
+  if(list) list.dataset.opened="";
+  await loadChat();
+  input.focus();
 }
 
 async function updateNickname(){
@@ -3824,12 +3851,176 @@ Object.assign(window,{
   toggleShopCategory, applyStudentPoints, addLostComment,
   oldPosts, deleteOldPost,
   toggleSnsLock, playFeedVideo,
-  showUserProfile, addProfileMessage, deleteProfileMessage,
+  showUserProfile, openChat, sendChat,
+  openNotifications, sendNotification,
   toggleEmoPicker, insertEmoticon,
   changeTimetableDate, changeMealDate,
   initExamNotifications, enablePush, disablePush
 });
 
+
+/* =========================================================
+   알림 (사람 → 사람, 선생님은 전체에게도)
+   supabase에 notifications-setup.sql 을 한 번 실행해야 합니다.
+========================================================= */
+
+let notifTimer=null;
+let notifCache=[];
+let notifReads=new Set();
+
+function isStaffUser(){ return Boolean(profile && (profile.role==="admin" || profile.role==="teacher")); }
+
+async function fetchNotifications(){
+  if(!currentUser) return;
+  const me=currentUser.id;
+  const {data,error}=await supabase
+    .from("notifications")
+    .select("*")
+    .or(`receiver_id.eq.${me},receiver_id.is.null,sender_id.eq.${me}`)
+    .order("created_at",{ascending:false})
+    .limit(100);
+  if(error){ console.warn("알림 불러오기 실패:", error.message); return; }
+
+  const {data:reads}=await supabase.from("notification_reads").select("notification_id").eq("user_id",me);
+  notifReads=new Set((reads||[]).map(r=>Number(r.notification_id)));
+
+  const senderIds=[...new Set((data||[]).map(n=>n.sender_id))];
+  let senderMap={};
+  if(senderIds.length){
+    const {data:senders}=await supabase.from("profiles").select("id,nickname,handle").in("id",senderIds);
+    senderMap=Object.fromEntries((senders||[]).map(s=>[s.id,s]));
+  }
+  notifCache=(data||[]).map(n=>({...n, sender: senderMap[n.sender_id]||null}));
+  updateNotifBadge();
+}
+
+// 내가 받은 알림 중 아직 안 읽은 것 (내가 보낸 건 제외)
+function unreadNotifications(){
+  const me=currentUser?.id;
+  return notifCache.filter(n=>n.sender_id!==me && !notifReads.has(Number(n.id)));
+}
+
+function updateNotifBadge(){
+  const btn=document.getElementById("notifBtn");
+  if(!btn) return;
+  const count=unreadNotifications().length;
+  btn.innerHTML=`${ic("bell")} 알림${count?` <span class="notif-badge">${count>99?"99+":count}</span>`:""}`;
+}
+
+function startNotifications(){
+  const btn=document.getElementById("notifBtn");
+  if(btn) btn.style.display="";
+  fetchNotifications();
+  clearInterval(notifTimer);
+  notifTimer=setInterval(fetchNotifications,30000);
+}
+
+function stopNotifications(){
+  clearInterval(notifTimer);
+  notifTimer=null;
+  notifCache=[];
+  notifReads=new Set();
+  const btn=document.getElementById("notifBtn");
+  if(btn) btn.style.display="none";
+}
+
+async function markNotificationsRead(ids){
+  if(!ids.length || !currentUser) return;
+  const rows=ids.map(id=>({user_id:currentUser.id, notification_id:id}));
+  const {error}=await supabase.from("notification_reads").upsert(rows,{onConflict:"user_id,notification_id",ignoreDuplicates:true});
+  if(error){ console.warn("읽음 표시 실패:", error.message); return; }
+  ids.forEach(id=>notifReads.add(Number(id)));
+  updateNotifBadge();
+}
+
+async function openNotifications(tab="inbox"){
+  if(!currentUser) return;
+  await fetchNotifications();
+
+  if(tab==="send"){
+    const {data:people,error}=await supabase
+      .from("profiles")
+      .select("id,nickname,handle")
+      .neq("id",currentUser.id)
+      .order("handle",{ascending:true});
+    if(error){ msg("친구 목록을 불러오지 못했습니다."); return; }
+    openModal(`
+      <h2>${ic("bell")} 알림</h2>
+      ${notifTabsHTML(tab)}
+      ${notifSendFormHTML(people||[])}
+    `);
+    return;
+  }
+
+  // 받은 알림: 열어본 순간 읽음 처리 (표시는 열기 전 상태 기준)
+  const unreadIds=new Set(unreadNotifications().map(n=>Number(n.id)));
+  const received=notifCache.filter(n=>n.sender_id!==currentUser.id);
+  openModal(`
+    <h2>${ic("bell")} 알림</h2>
+    ${notifTabsHTML(tab)}
+    <div class="notif-list">
+      ${received.length ? received.map(n=>`
+        <div class="notif-item ${unreadIds.has(Number(n.id))?"unread":""}">
+          <div class="notif-head"><b>${escapeHTML(n.title)}</b>${n.receiver_id===null?`<span class="badge">전체</span>`:""}</div>
+          <div class="notif-body">${withEmoticons(escapeHTML(n.content),true)}</div>
+          <div class="meta">${escapeHTML(n.sender?.nickname||"알 수 없음")}${n.sender?.handle?` (${escapeHTML(n.sender.handle)})`:""} · ${escapeHTML(new Date(n.created_at).toLocaleString("ko-KR"))}</div>
+        </div>`).join("") : `<p class="meta">받은 알림이 없습니다.</p>`}
+    </div>
+  `);
+  markNotificationsRead([...unreadIds]);
+}
+
+function notifTabsHTML(active){
+  return `<div class="notif-tabs">
+    <button class="outline btn-sm ${active==="inbox"?"active":""}" onclick="openNotifications('inbox')">받은 알림</button>
+    <button class="outline btn-sm ${active==="send"?"active":""}" onclick="openNotifications('send')">알림 보내기</button>
+  </div>`;
+}
+
+function notifSendFormHTML(people){
+  const options=people.map(p=>`<option value="${escapeHTML(p.id)}">${escapeHTML(p.handle||"")} ${escapeHTML(p.nickname||"")}</option>`).join("");
+  return `
+    <div class="notif-form">
+      <label class="meta">받는 사람</label>
+      <select class="input" id="notifTarget">
+        ${isStaffUser() ? `<option value="__all__">📢 전체 (반 모두에게)</option>` : ""}
+        ${options}
+      </select>
+      <input class="input" id="notifTitle" maxlength="40" placeholder="제목 (예: 내일 준비물)">
+      <textarea class="input" id="notifContent" maxlength="300" placeholder="내용을 입력하세요"></textarea>
+      <div style="text-align:right"><button class="primary" onclick="sendNotification()">보내기</button></div>
+    </div>`;
+}
+
+async function sendNotification(){
+  if(!currentUser) return;
+  const target=document.getElementById("notifTarget")?.value;
+  const titleRaw=document.getElementById("notifTitle")?.value.trim();
+  const contentRaw=document.getElementById("notifContent")?.value.trim();
+  if(!target || !titleRaw || !contentRaw){ msg("받는 사람, 제목, 내용을 모두 입력해주세요."); return; }
+
+  const cleanedTitle=cleanBotCheck(titleRaw);
+  if(!cleanedTitle) return;
+  const cleanedContent=cleanBotCheck(contentRaw);
+  if(!cleanedContent) return;
+  const [title]=cleanedTitle;
+  const [content]=cleanedContent;
+
+  const isAll=target==="__all__";
+  if(isAll && !isStaffUser()){ msg("전체 알림은 선생님·관리자만 보낼 수 있어요."); return; }
+  if(isAll && !confirm("반 전체에게 알림을 보낼까요?")) return;
+
+  const {error}=await supabase.from("notifications").insert({
+    sender_id: currentUser.id,
+    receiver_id: isAll ? null : target,
+    title,
+    content
+  });
+  if(error){ msg("알림 전송 실패: "+error.message); return; }
+
+  msg("알림을 보냈어요!");
+  openNotifications("send");
+}
 
 /* =========================================================
    START
