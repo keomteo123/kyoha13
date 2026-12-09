@@ -989,6 +989,8 @@ let appSettings={sns_locked:false};
 
 const NICKNAME_COOLDOWN_DAYS=30;
 const CHECKIN_POINTS=10;
+const STREAK_BONUS_DAYS=7;    // 연속 출석 이 일수마다 보너스
+const STREAK_BONUS_POINTS=20; // 보너스 포인트
 const FEATURE_POINTS=30;
 const EXAM_NOTIFY_DAYS=3; // 시험/수행평가 D-N 이내면 알림
 const EXAM_NOTIFY_STORAGE_KEY="examNotifiedDates_v1";
@@ -1546,6 +1548,7 @@ function renderUserInfo(){
 
   el.innerHTML=`
     <span class="points-badge">${ic("coin")} ${profile.points ?? 0}P</span>
+    ${(profile.checkin_streak||0)>0 ? `<span class="points-badge streak-badge" title="연속 출석일">🔥 ${profile.checkin_streak}일</span>` : ""}
     <span class="user-badge">${escapeHTML(profile.nickname)} (${escapeHTML(profile.handle)})</span>
     ${roleBadge(profile.role)}
   `;
@@ -1750,15 +1753,23 @@ async function toggleSnsLock(){
    출석체크 (일일 포인트)
 ========================================================= */
 
+// 어제 출석했으면 연속 출석 +1, 하루라도 빠지면 1일부터 다시 시작
+function yesterdayDate(){
+  const d=new Date(); d.setDate(d.getDate()-1);
+  return formatDate(d);
+}
+
 async function tryDailyCheckin(){
   if(!profile)return;
   if(profile.last_checkin_date===today())return;
 
-  const newPoints=(profile.points||0)+CHECKIN_POINTS;
+  const streak=profile.last_checkin_date===yesterdayDate() ? (profile.checkin_streak||0)+1 : 1;
+  const bonus=streak%STREAK_BONUS_DAYS===0 ? STREAK_BONUS_POINTS : 0;
+  const newPoints=(profile.points||0)+CHECKIN_POINTS+bonus;
 
   const {error}=await supabase
     .from("profiles")
-    .update({points:newPoints,last_checkin_date:today()})
+    .update({points:newPoints,last_checkin_date:today(),checkin_streak:streak})
     .eq("id",currentUser.id);
 
   if(error){ console.error(error); return; }
@@ -1766,7 +1777,8 @@ async function tryDailyCheckin(){
   await loadProfile();
   renderUserInfo();
 
-  msg(`출석체크 완료! +${CHECKIN_POINTS}P 지급되었습니다.\n(현재 ${profile.points}P)`);
+  const bonusText=bonus ? `\n🎉 ${STREAK_BONUS_DAYS}일 연속 보너스 +${bonus}P!` : "";
+  msg(`출석체크 완료! +${CHECKIN_POINTS}P 지급되었습니다.\n🔥 연속 ${streak}일 출석${bonusText}\n(현재 ${profile.points}P)`);
 }
 
 
@@ -3472,7 +3484,7 @@ async function renderAccount(){
         <h3>${ic("coin")} 포인트 상점</h3>
         <span class="points-badge">보유 ${profile.points||0}P</span>
       </div>
-      <p class="card-desc" style="margin-top:6px">출석체크(+${CHECKIN_POINTS}P/일)와 게시판 글 채택(+${FEATURE_POINTS}P)으로 포인트를 모을 수 있어요.</p>
+      <p class="card-desc" style="margin-top:6px">출석체크(+${CHECKIN_POINTS}P/일)와 게시판 글 채택(+${FEATURE_POINTS}P)으로 포인트를 모을 수 있어요. 연속 ${STREAK_BONUS_DAYS}일 출석하면 +${STREAK_BONUS_POINTS}P 보너스!</p>
 
       <h4>글꼴</h4>
       ${renderShopCategory("font", FONT_ITEMS)}
