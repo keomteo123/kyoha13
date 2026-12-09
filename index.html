@@ -771,6 +771,43 @@ h1 .ic,h2 .ic,h3 .ic{color:var(--main);margin-right:2px}
   /* 이모티콘 팝업이 화면 밖으로 나가지 않게 */
   .emo-pop{width:min(286px,calc(100vw - 32px));right:-40px}
 }
+
+/* ---------- 연속 출석 표시 ---------- */
+.streak-badge{background:#fff1e6;color:#b4530b;border-color:transparent}
+.streak-line{display:inline-flex;align-items:center;gap:4px;margin-top:6px;padding:4px 10px;border-radius:999px;background:#fff1e6;color:#b4530b;font-size:13px;font-weight:700}
+
+/* ---------- 크리스마스 테마 (연속 출석 5일 달성 시) ----------
+   눈이 편하도록 채도를 낮춘 크림 바탕 + 빨강·초록 포인트만 사용합니다. */
+body.xmas{
+  --main:#c8373f;
+  --dark:#a82a31;
+  --light:#fbeaeb;
+  --bg:#f7f3ea;
+  --surface:#fffdf8;
+  --surface-2:#f4eee1;
+  --border:#ebe3d3;
+  --border-strong:#d9ccb4;
+  --text:#2f2b26;
+  --text-2:#5d5649;
+  --muted:#958b7b;
+  --success:#2f7d4f;
+  --success-soft:#e6f2e9;
+}
+body.xmas header{
+  border-bottom:0;
+  background-image:repeating-linear-gradient(90deg,#c8373f 0 18px,#fffdf8 18px 30px,#2f7d4f 30px 48px,#fffdf8 48px 60px);
+  background-size:100% 4px;
+  background-repeat:no-repeat;
+  background-position:left bottom;
+}
+body.xmas .site-footer{
+  background-image:repeating-linear-gradient(90deg,#2f7d4f 0 14px,#fffdf8 14px 22px);
+  background-size:100% 3px;
+  background-repeat:no-repeat;
+  background-position:top;
+  padding-top:16px;
+}
+body.xmas .streak-badge,body.xmas .streak-line{background:#fbeaeb;color:#a82a31}
 </style>
 </head>
 
@@ -1172,6 +1209,7 @@ const BORDER_ITEMS=[
 
 const TITLE_ITEMS=[
   {id:"title-none",      name:"칭호 없음",     icon:"ban",  price:0,   text:null},
+  {id:"title-prime",     name:"프라임",      icon:"sparkle", price:0, text:"프라임", reward:true},
   {id:"title-hotcomment",name:"3반1짱",       icon:"crown", price:150, text:"3반1짱"},
   {id:"title-sloth",     name:"나무늘보",    icon:"a:sloth", price:50,  text:"🦥"},
   {id:"title-chick",     name:"병아리",      icon:"a:chick", price:20,  text:"🐥"},
@@ -1542,13 +1580,27 @@ function getStudentNumber(handle){
   return s.length>=2 ? s.slice(-2) : s;
 }
 
+// 연속 출석 5일 이상이면 사이트 전체를 크리스마스 테마로
+function applyChristmasTheme(){
+  const on=liveStreak(profile)>=CHRISTMAS_STREAK_DAY;
+  document.body.classList.toggle("xmas",on);
+}
+
+// 오늘 또는 어제 출석했을 때만 연속일이 살아 있어요 (하루 빠지면 0으로 보임)
+function liveStreak(p){
+  if(!p) return 0;
+  const d=p.last_checkin_date;
+  return (d===today() || d===yesterdayDate()) ? (p.checkin_streak||0) : 0;
+}
+
 function renderUserInfo(){
+  applyChristmasTheme();
   const el=document.getElementById("userInfo");
   if(!el || !profile)return;
 
   el.innerHTML=`
     <span class="points-badge">${ic("coin")} ${profile.points ?? 0}P</span>
-    ${(profile.checkin_streak||0)>0 ? `<span class="points-badge streak-badge" title="연속 출석일">🔥 ${profile.checkin_streak}일</span>` : ""}
+    ${liveStreak(profile)>0 ? `<span class="points-badge streak-badge" title="연속 출석일">🔥 ${liveStreak(profile)}일</span>` : ""}
     <span class="user-badge">${escapeHTML(profile.nickname)} (${escapeHTML(profile.handle)})</span>
     ${roleBadge(profile.role)}
   `;
@@ -1651,6 +1703,7 @@ async function login(){
 async function logout(){
   await supabase.auth.signOut();
   stopNotifications();
+  document.body.classList.remove("xmas");
   currentUser=null;
   profile=null;
   document.getElementById("loginPage").style.display="flex";
@@ -1759,17 +1812,33 @@ function yesterdayDate(){
   return formatDate(d);
 }
 
+// 연속 출석 일차별 보상
+// 1일 5P · 2일 5P · 3일 프라임 칭호(무료) · 4일 10P · 5일 크리스마스 테마 · 6일부터 기본 10P
+const CHRISTMAS_STREAK_DAY=5;
+const PRIME_STREAK_DAY=3;
+function checkinReward(streak){
+  if(streak===1 || streak===2) return 5;
+  if(streak===4) return 10;
+  if(streak===PRIME_STREAK_DAY || streak===CHRISTMAS_STREAK_DAY) return 0;
+  return CHECKIN_POINTS;
+}
+
 async function tryDailyCheckin(){
   if(!profile)return;
   if(profile.last_checkin_date===today())return;
 
   const streak=profile.last_checkin_date===yesterdayDate() ? (profile.checkin_streak||0)+1 : 1;
+  const base=checkinReward(streak);
   const bonus=streak%STREAK_BONUS_DAYS===0 ? STREAK_BONUS_POINTS : 0;
-  const newPoints=(profile.points||0)+CHECKIN_POINTS+bonus;
+  const newPoints=(profile.points||0)+base+bonus;
+
+  const owned=[...(profile.owned_items||[])];
+  const gotPrime=streak===PRIME_STREAK_DAY && !owned.includes("title-prime");
+  if(gotPrime) owned.push("title-prime");
 
   const {error}=await supabase
     .from("profiles")
-    .update({points:newPoints,last_checkin_date:today(),checkin_streak:streak})
+    .update({points:newPoints,last_checkin_date:today(),checkin_streak:streak,owned_items:owned})
     .eq("id",currentUser.id);
 
   if(error){ console.error(error); return; }
@@ -1777,8 +1846,13 @@ async function tryDailyCheckin(){
   await loadProfile();
   renderUserInfo();
 
-  const bonusText=bonus ? `\n🎉 ${STREAK_BONUS_DAYS}일 연속 보너스 +${bonus}P!` : "";
-  msg(`출석체크 완료! +${CHECKIN_POINTS}P 지급되었습니다.\n🔥 연속 ${streak}일 출석${bonusText}\n(현재 ${profile.points}P)`);
+  const lines=[`출석체크 완료! 🔥 연속 ${streak}일째`];
+  if(base) lines.push(`+${base}P 지급`);
+  if(gotPrime) lines.push(`🎁 3일 보상: '프라임' 칭호를 받았어요 (상점에서 적용)`);
+  if(streak===CHRISTMAS_STREAK_DAY) lines.push(`🎄 5일 보상: 크리스마스 테마가 켜졌어요!`);
+  if(bonus) lines.push(`🎉 ${STREAK_BONUS_DAYS}일 연속 보너스 +${bonus}P!`);
+  lines.push(`(현재 ${profile.points}P)`);
+  msg(lines.join("\n"));
 }
 
 
@@ -2013,13 +2087,14 @@ async function renderHome(){
   const [
     noticesResult, assignmentsResult,
     upcomingSchedules, upcomingAssignments,
-    topPointsResult, topCommentersRaw, boardResult
+    topPointsResult, topStreakResult, topCommentersRaw, boardResult
   ]=await Promise.all([
     supabase.from("notices").select("*").order("created_at",{ascending:false}).limit(5),
     supabase.from("assignments").select("*").gte("event_date",today()).order("event_date").limit(5),
     supabase.from("schedules").select("*").gte("event_date",today()).lte("event_date",in7daysStr).order("event_date"),
     supabase.from("assignments").select("*").gte("event_date",today()).lte("event_date",in7daysStr).order("event_date"),
     supabase.from("profiles").select("id,nickname,handle,points").order("points",{ascending:false}).limit(3),
+    supabase.from("profiles").select("id,nickname,handle,checkin_streak").gte("last_checkin_date",yesterdayDate()).gt("checkin_streak",0).order("checkin_streak",{ascending:false}).limit(10),
     supabase.from("feed_comments").select("author_id, profiles(nickname,handle)"),
     supabase.from("opinions").select("id,title,created_at,feed_comments(count)").order("created_at",{ascending:false}).limit(5)
   ]);
@@ -2028,6 +2103,7 @@ async function renderHome(){
   const assignments=assignmentsResult.data||[];
   const latestPosts=boardResult.data||[];
   const topPoints=topPointsResult.data||[];
+  const topStreaks=topStreakResult.data||[];
 
   homeDdayItems=[
     ...(upcomingSchedules.data||[]).map(s=>({...s,type:"일정",icon:"calendar"})),
@@ -2134,6 +2210,10 @@ async function renderHome(){
         <div class="rank-group">
           <div class="rank-group-title">포인트 TOP 3</div>
           ${topPoints.length ? rankRows(topPoints,p=>`${p.points}P`) : `<p class="meta">아직 데이터가 없습니다.</p>`}
+        </div>
+        <div class="rank-group">
+          <div class="rank-group-title">🔥 연속 출석 TOP 10</div>
+          ${topStreaks.length ? rankRows(topStreaks,s=>`${s.checkin_streak}일`) : `<p class="meta">아직 연속 출석 기록이 없습니다.</p>`}
         </div>
         <div class="rank-group">
           <div class="rank-group-title">댓글 열정왕 TOP 3</div>
@@ -3541,7 +3621,8 @@ function toggleShopCategory(category){
 }
 
 function renderShopItem(item,category){
-  const owned=item.price===0 || (profile.owned_items||[]).includes(item.id);
+  // 출석 보상 전용 아이템(reward)은 가격이 0이어도 보상으로 받은 사람만 가져요
+  const owned=(item.price===0 && !item.reward) || (profile.owned_items||[]).includes(item.id);
   const equipped=
     (category==="font" && profile.equipped_font===item.id) ||
     (category==="border" && `border-${profile.equipped_border}`===item.id) ||
@@ -3552,6 +3633,8 @@ function renderShopItem(item,category){
     buttonHtml=`<button class="outline" disabled>✓ 적용 중</button>`;
   }else if(owned){
     buttonHtml=`<button class="primary" onclick="equipItem('${category}','${item.id}')">적용하기</button>`;
+  }else if(item.reward){
+    buttonHtml=`<button class="outline" disabled>출석 보상 전용</button>`;
   }else{
     buttonHtml=`<button class="outline" onclick="buyItem('${category}','${item.id}')">구매하기</button>`;
   }
@@ -3726,7 +3809,7 @@ async function updateStatusMessage(){
 async function showUserProfile(targetId){
   const {data:p,error}=await supabase
     .from("profiles")
-    .select("nickname,handle,role,equipped_border,equipped_title,equipped_color,status_message")
+    .select("nickname,handle,role,equipped_border,equipped_title,equipped_color,status_message,checkin_streak,last_checkin_date")
     .eq("id",targetId).single();
 
   if(error || !p){ msg("프로필을 불러오지 못했습니다."); return; }
@@ -3763,6 +3846,7 @@ function renderProfileModal(targetId,p,messages=[]){
           ${p.equipped_title ? `<span class="badge badge-title">${titleHtml(p.equipped_title)}</span>` : ""}
         </div>
         <div class="meta">학번 ${escapeHTML(p.handle)} · ${roleBadge(p.role)}</div>
+        ${liveStreak(p)>0 ? `<div class="streak-line" title="연속 출석일">🔥 ${liveStreak(p)}일 연속 출석</div>` : ""}
         ${p.status_message ? `<div class="profile-status">${ic("chat")} ${withEmoticons(escapeHTML(p.status_message))}</div>` : ""}
       </div>
     </div>
